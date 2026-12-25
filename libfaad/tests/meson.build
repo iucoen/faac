@@ -34,6 +34,13 @@ test_faad_api = executable('test_faad_api', 'test_faad_api.c',
     include_directories: ['..', '../..', '../../include', common_inc], link_with: [libfaad])
 test('test_unit_faad_api', test_faad_api)
 
+test_faad_planar = executable('test_faad_planar', 'test_faad_planar.c',
+    c_args: faad_c_args + test_static_args,
+    include_directories: ['..', '../..', '../../include', common_inc],
+    link_with: [libfaad], dependencies: [libm])
+test('test_unit_faad_planar', test_faad_planar,
+    args: [meson.current_source_dir() / 'fixtures'])
+
 test_faad_asc = executable('test_faad_asc', 'test_faad_asc.c',
     c_args: faad_c_args + test_static_args,
     include_directories: ['..', '../..', '../../include', common_inc], link_with: [libfaad])

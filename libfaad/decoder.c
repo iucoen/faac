@@ -567,13 +567,13 @@ static void apply_drc(faad_decoder *dec)
 
 /* Keep all PCM arithmetic out of the disabled path. */
 static bool drc_output(faad_decoder *dec, const float *src[], uint32_t num_chs,
-                       uint32_t frame_samples, void *out_pcm)
+                       uint32_t frame_samples, void *out_pcm, bool planar)
 {
     float target_gain = dec->config.drc_target_level != 0.0f && dec->drc.ref_present
         ? exp2f(((float)dec->drc.ref + 4.0f * dec->config.drc_target_level) / 24.0f) : 1.0f;
     float previous_gain = dec->drc.previous_norm ? dec->drc.previous_norm : 1.0f;
-    if (target_gain != 1.0f || previous_gain != 1.0f || (dec->drc.boost && dec->config.output_format != FAAD_OUTPUT_FLOAT)) {
-        bool floating = dec->config.output_format == FAAD_OUTPUT_FLOAT;
+    bool floating = planar || dec->config.output_format == FAAD_OUTPUT_FLOAT;
+    if (target_gain != 1.0f || previous_gain != 1.0f || (dec->drc.boost && !floating)) {
         bool limit = target_gain > 1.0f || previous_gain > 1.0f || dec->drc.boost;
         float norm = target_gain / 32768.0f;
         float ramp = (target_gain - previous_gain) / frame_samples;
@@ -581,7 +581,8 @@ static bool drc_output(faad_decoder *dec, const float *src[], uint32_t num_chs,
             float gain = ramp == 0.0f ? norm : (previous_gain + ramp * (i + 1)) / 32768.0f;
             for (uint32_t c = 0; c < num_chs; c++) {
                 float sample = src[c][i] * gain;
-                if (floating) ((float *)out_pcm)[i * num_chs + c] = sample;
+                if (planar) ((float *)src[c])[i] = sample * FAAD_PLANAR_FULL_SCALE;
+                else if (floating) ((float *)out_pcm)[i * num_chs + c] = sample;
                 else {
                     float magnitude = fabsf(sample);
                     if (limit && magnitude > 0.89f)
@@ -593,7 +594,7 @@ static bool drc_output(faad_decoder *dec, const float *src[], uint32_t num_chs,
         if (target_gain != 1.0f || previous_gain != 1.0f) dec->drc.applied = true;
         if (floating) {
             dec->drc.previous_norm = target_gain;
-            return true;
+            return !planar;
         }
     }
     dec->drc.previous_norm = target_gain;
@@ -1027,26 +1028,28 @@ static inline int32_t pcm_to_s24(float v)
     return (int32_t)lrintf(v);
 }
 
-FAADAPI faad_status faad_decode_frame(faad_decoder *decoder,
+static faad_status decode_frame(faad_decoder *decoder,
                                       const uint8_t *in_buf, uint32_t in_bytes,
                                       uint32_t *bytes_consumed,
                                       void *out_pcm, uint32_t out_cap_bytes,
                                       uint32_t *bytes_written,
-                                      uint32_t *frame_flags)
+                                      uint32_t *frame_flags,
+                                      faad_planar_frame *planar)
 {
     if (bytes_consumed) *bytes_consumed = 0;
     if (bytes_written) *bytes_written = 0;
     if (frame_flags) *frame_flags = 0;
-    if (!decoder || !in_buf || !bytes_consumed || !out_pcm || !bytes_written)
+    if (!decoder || !in_buf || !bytes_consumed || (!out_pcm && !planar) || !bytes_written)
         return FAAD_ERR_INVALID_ARGUMENT;
+    if (planar && MAX_CHANNELS > FAAD_PLANAR_MAX_CHANNELS) return FAAD_ERR_UNSUPPORTED;
     /* RAW lengths enter bit-count arithmetic directly. ADTS lengths are
      * bounded by the 13-bit frame header before payload parsing. */
     if (decoder->config.stream_format == FAAD_STREAM_RAW && in_bytes > UINT32_MAX / 8)
         return FAAD_ERR_INVALID_ARGUMENT;
     uint32_t sample_bytes = output_sample_bytes(decoder->config.output_format);
-    if (sample_bytes != 3 && ((uintptr_t)out_pcm & (sample_bytes - 1)))
+    if (!planar && sample_bytes != 3 && ((uintptr_t)out_pcm & (sample_bytes - 1)))
         return FAAD_ERR_INVALID_ARGUMENT;
-    if (out_cap_bytes < decoder->max_output_bytes) return FAAD_ERR_OUTPUT_TOO_SMALL;
+    if (!planar && out_cap_bytes < decoder->max_output_bytes) return FAAD_ERR_OUTPUT_TOO_SMALL;
     if (!in_bytes) return FAAD_ERR_NEED_MORE_DATA;
     const uint32_t prior_channels = decoder->num_channels;
     const uint32_t prior_errors = decoder->consecutive_errors;
@@ -1480,17 +1483,23 @@ FAADAPI faad_status faad_decode_frame(faad_decoder *decoder,
     if (num_chs <= 2)
         for (uint32_t c = 0; c < num_chs; c++) src[c] = pcm_final + c * pcm_stride;
 
-    uint32_t required_bytes = frame_samples * num_chs * output_sample_bytes(decoder->config.output_format);
+    uint32_t required_bytes = frame_samples * num_chs *
+        (planar ? sizeof(float) : output_sample_bytes(decoder->config.output_format));
     /* The entry check guarantees capacity before any history advances. A
      * lifetime-bound violation is a rejected frame, never a retryable buffer
      * error after synthesis has already consumed the packet. */
-    if (required_bytes > decoder->max_output_bytes) return FAAD_ERR_DECODE_FAILED;
+    if (!planar && required_bytes > decoder->max_output_bytes) return FAAD_ERR_DECODE_FAILED;
 
 #ifndef FAAD_DISABLE_DRC
     if ((decoder->config.drc_target_level != 0.0f || decoder->drc.boost)
-        && drc_output(decoder, src, num_chs, frame_samples, out_pcm)) goto output_done;
+        && drc_output(decoder, src, num_chs, frame_samples, out_pcm, planar != NULL)) goto output_done;
 #endif
-    if (decoder->config.output_format == FAAD_OUTPUT_16BIT) {
+    if (planar) {
+        planar->channels = num_chs;
+        planar->frame_samples = frame_samples;
+        planar->sample_rate = sbr_frame ? 2 * decoder->core_sample_rate : decoder->core_sample_rate;
+        for (uint32_t c = 0; c < num_chs; c++) planar->planes[c] = src[c];
+    } else if (decoder->config.output_format == FAAD_OUTPUT_16BIT) {
         int16_t * restrict out_int16 = (int16_t *)out_pcm;
         if (num_chs == 2) {
             const float * restrict pcm_l = src[0];
@@ -1590,6 +1599,35 @@ output_done:
     }
 
     return FAAD_OK;
+}
+
+FAADAPI faad_status faad_decode_frame(faad_decoder *decoder,
+                                      const uint8_t *in_buf, uint32_t in_bytes,
+                                      uint32_t *bytes_consumed,
+                                      void *out_pcm, uint32_t out_cap_bytes,
+                                      uint32_t *bytes_written,
+                                      uint32_t *frame_flags)
+{
+    return decode_frame(decoder, in_buf, in_bytes, bytes_consumed, out_pcm,
+                        out_cap_bytes, bytes_written, frame_flags, NULL);
+}
+
+FAADAPI faad_status faad_decode_frame_planar(faad_decoder *decoder,
+                                             const uint8_t *in_buf, uint32_t in_bytes,
+                                             uint32_t *bytes_consumed,
+                                             faad_planar_frame *out_frame,
+                                             uint32_t *frame_flags)
+{
+    if (bytes_consumed) *bytes_consumed = 0;
+    if (frame_flags) *frame_flags = 0;
+    if (!out_frame || out_frame->struct_size < FAAD_PLANAR_FRAME_BASELINE)
+        return FAAD_ERR_INVALID_ARGUMENT;
+    faad_planar_frame empty = {0};
+    empty.struct_size = bounded_size(out_frame->struct_size, sizeof(empty));
+    memcpy(out_frame, &empty, empty.struct_size);
+    uint32_t written;
+    return decode_frame(decoder, in_buf, in_bytes, bytes_consumed, NULL, 0,
+                        &written, frame_flags, out_frame);
 }
 
 FAADAPI const char *faad_strerror(faad_status status)

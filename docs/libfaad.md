@@ -9,6 +9,7 @@
 - [Example](#example)
 - [Allocation and memory](#allocation-and-memory)
 - [PCM and format discovery](#pcm-and-format-discovery)
+- [Borrowed planar float output](#borrowed-planar-float-output)
 - [Dynamic range control](#dynamic-range-control)
 - [Comparing against other decoders](#comparing-against-other-decoders)
 - [Decoder delay](#decoder-delay)
@@ -19,7 +20,7 @@
 ## Overview
 
 libfaad3 decodes one raw AAC access unit or ADTS frame into caller-owned,
-interleaved PCM. The application handles containers, transport buffering,
+interleaved PCM or borrowed planar float PCM. The application handles containers, transport buffering,
 resampling, timestamps and playback. Include `<faad3.h>` and link `-lfaad3`
 (pkg-config module `faad3`).
 
@@ -383,6 +384,44 @@ The optional `frame_flags` output reports:
 | `FAAD_FRAME_DRC_INFO` | The frame carried DRC data, whether or not it was applied |
 
 Ignore unknown flag bits.
+
+## Borrowed planar float output
+
+`faad_decode_frame_planar()` decodes one access unit and returns read-only
+channel pointers into the decoder's existing PCM storage. It does not allocate
+an output buffer, copy PCM, normalize full scale, or interleave samples.
+
+```c
+faad_planar_frame frame = { .struct_size = sizeof(frame) };
+uint32_t consumed = 0, flags = 0;
+faad_status status = faad_decode_frame_planar(dec, packet, packet_bytes,
+                                             &consumed, &frame, &flags);
+if (status == FAAD_OK) {
+    /* frame.planes[c][i]: channel c, sample i, for
+     * c < frame.channels and i < frame.frame_samples.
+     * Consume the planes before the next decode, flush or close. */
+}
+```
+
+The floats retain the decoder's native 16-bit scale:
+`FAAD_PLANAR_FULL_SCALE` (32768.0f) corresponds to unity full scale. Values
+can exceed that level and are not clipped. Divide by
+`FAAD_PLANAR_FULL_SCALE` when normalized floats are needed; FFT resamplers
+can operate on the native scale and quantize once at the end.
+
+- The view contains the sample rate, channel count and samples per channel.
+  Channel order matches the interleaved API's WAVE order; unused pointers are NULL.
+- Set `frame.struct_size` before each call. A valid-sized frame is cleared on
+  failure. Input consumption, error recovery and frame flags follow the
+  interleaved API's rules.
+- The frame struct belongs to the caller. Its planes belong to the decoder:
+  do not write or free them. The next decode call through either API, flush or
+  close invalidates the view. `faad_decoder_get_info()` leaves it valid.
+- This function ignores `config.output_format` and applies floating-point DRC
+  behavior. Downmix, concealment, SBR and PS use the same decode path. The
+  interleaved API and its configured output format remain available on the same
+  handle; `stream_info.max_output_bytes` still describes that API's buffer bound.
+- No public configuration layout or per-instance allocation changes are needed.
 
 ## Dynamic range control
 

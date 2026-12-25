@@ -8,6 +8,7 @@ FAAC is an LGPL-licensed, dependency-free AAC encoder and decoder suite with a r
 - **Formats:** 8 kHz to 96 kHz sample rates, mono up to 7.1 multichannel.
 - **Rate control:** VBR, ABR, and CBR.
 - **Embedded-ready:** No external dependencies; compile-time feature gating keeps binaries small.
+- **Decoder PCM:** Interleaved output or [borrowed planar floats](docs/libfaad.md#borrowed-planar-float-output) for DSP without another PCM buffer.
 - **Libraries:** `libfaac` (encoder), `libfaad` (decoder), `libfaar` (resampler), `libfaam` (MP4 muxer/demuxer).
 
 ## Command-line Tools

@@ -64,6 +64,7 @@ core
 
 # Media and Data Test Files
 *.aac
+!/libfaad/tests/fixtures/lc-*.aac
 *.m4a
 *.mp4
 *.wav

@@ -32,7 +32,7 @@
 #define EXACT(T, N) _Static_assert(sizeof(T) == (N), #T " size changed")
 
 FIRST(faac_params); FIRST(faac_encoder_info); FIRST(faac_library_info);
-FIRST(faad_config); FIRST(faad_stream_info); FIRST(faad_library_info);
+FIRST(faad_config); FIRST(faad_stream_info); FIRST(faad_library_info); FIRST(faad_planar_frame);
 FIRST(faar_config); FIRST(faar_library_info); FIRST(faar_resampler_info);
 FIRST(faam_io); FIRST(faam_gapless_info); FIRST(faam_chapter);
 FIRST(faam_track_config); FIRST(faam_track_info); FIRST(faam_frame_loc);
@@ -45,6 +45,8 @@ BASELINE(faac_library_info, FAAC_LIBRARY_INFO_BASELINE);
 BASELINE(faad_config, FAAD_CONFIG_BASELINE);
 BASELINE(faad_stream_info, FAAD_STREAM_INFO_BASELINE);
 BASELINE(faad_library_info, FAAD_LIBRARY_INFO_BASELINE);
+BASELINE(faad_planar_frame, FAAD_PLANAR_FRAME_BASELINE);
+_Static_assert(offsetof(faad_planar_frame, planes) == 16, "planar pointer offset");
 BASELINE(faar_config, FAAR_CONFIG_BASELINE);
 BASELINE(faar_library_info, FAAR_LIBRARY_INFO_BASELINE);
 BASELINE(faar_resampler_info, FAAR_RESAMPLER_INFO_BASELINE);

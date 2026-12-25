@@ -48,6 +48,7 @@ int main(void)
         (void (*)(void))faad_decoder_get_info,
         (void (*)(void))faad_decoder_flush,
         (void (*)(void))faad_decode_frame,
+        (void (*)(void))faad_decode_frame_planar,
         (void (*)(void))faad_strerror
     };
     for (unsigned i = 0; i < sizeof fn / sizeof fn[0]; i++)

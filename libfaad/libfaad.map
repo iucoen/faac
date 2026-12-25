@@ -7,6 +7,7 @@ FAAD_3 {
     faad_decoder_get_info;
     faad_decoder_flush;
     faad_decode_frame;
+    faad_decode_frame_planar;
     faad_strerror;
   local:
     *;

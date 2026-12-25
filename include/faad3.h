@@ -315,6 +315,41 @@ FAADAPI faad_status faad_decode_frame(faad_decoder *decoder,
                                       uint32_t *bytes_written,
                                       uint32_t *frame_flags);
 
+/* Borrowed, read-only native-scale planar float PCM. These bounds are fixed
+ * independently of the build's channel capacity. No output allocation is needed. */
+#define FAAD_PLANAR_MAX_CHANNELS 8
+#define FAAD_PLANAR_FULL_SCALE 32768.0f
+typedef struct faad_planar_frame {
+    uint32_t                struct_size;   /* set by caller to sizeof(faad_planar_frame) */
+    uint32_t                channels;
+    uint32_t                frame_samples; /* samples in EACH plane */
+    uint32_t                sample_rate;
+    const float            *planes[FAAD_PLANAR_MAX_CHANNELS];
+} faad_planar_frame;
+#define FAAD_PLANAR_FRAME_BASELINE FAAD_STRUCT_END(faad_planar_frame, planes)
+
+/* Decode one access unit and borrow the decoder's channel planes, in the same
+ * WAVE order as faad_decode_frame(). No full-scale conversion, interleaving or PCM copy
+ * is performed. +/-FAAD_PLANAR_FULL_SCALE corresponds to +/-1.0 in the normal
+ * float API; values are not clipped. This call ignores config.output_format,
+ * uses floating-point DRC behavior, and honors downmixing, SBR and PS settings.
+ * stream_info.max_output_bytes still describes the INTERLEAVED API's buffer.
+ *
+ * Set out_frame->struct_size before EVERY call. On failure, a valid-sized frame
+ * is cleared (including all plane pointers), and byte count/flags are zeroed
+ * or report consumed input as documented for faad_decode_frame(). On success,
+ * unused planes are NULL. Callers own the frame struct but must not write or
+ * free its planes. They remain valid until the next decode call (either API),
+ * flush or close on this handle; get_info() does not invalidate them. Copy any
+ * samples that need to outlive that boundary. Independent handles do not share
+ * PCM storage. No new per-instance storage or PCM allocation is introduced.
+ */
+FAADAPI faad_status faad_decode_frame_planar(faad_decoder *decoder,
+                                             const uint8_t *in_buf, uint32_t in_bytes,
+                                             uint32_t *bytes_consumed,
+                                             faad_planar_frame *out_frame,
+                                             uint32_t *frame_flags);
+
 /* Human-readable, static description of a status code. Never returns NULL. */
 FAADAPI const char *faad_strerror(faad_status status);
 
