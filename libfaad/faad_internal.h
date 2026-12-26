@@ -501,7 +501,6 @@ struct faad_decoder {
 #if MAX_CHANNELS >= 3
     CouplingChannel *coupling;
 #endif
-    FrameScratch *scratch;
 #ifndef FAAD_DISABLE_SBR
     SBRScratch sbr_scratch;
 #endif
@@ -563,16 +562,16 @@ void apply_pns(ICSInfo *ics, float *spec, uint32_t *pns_seed);
 void apply_ms_stereo(CPEInfo *cpe, float *spec_l, float *spec_r);
 void apply_is_stereo(CPEInfo *cpe, float *spec_l, float *spec_r);
 void apply_tns(ICSInfo *ics, float *spec);
-void imdct_and_window(struct faad_decoder *dec, uint32_t ch, uint8_t window_sequence, uint8_t window_shape, float *spec, float *out_pcm);
+void imdct_and_window(struct faad_decoder *dec, FrameScratch *scratch, uint32_t ch, uint8_t window_sequence, uint8_t window_shape, float *spec, float *out_pcm);
 
 faad_status decode_pce(BitReader *bs, struct faad_decoder *dec);
 #if MAX_CHANNELS >= 3
 faad_status decode_cce(BitReader *bs, struct faad_decoder *dec);
 int decode_coupling_gain(BitReader *bs);
-faad_status coupling_spectrum(struct faad_decoder *dec, CouplingTarget *targets, unsigned count);
-void coupling_pcm(struct faad_decoder *dec);
+faad_status coupling_spectrum(struct faad_decoder *dec, FrameScratch *scratch, CouplingTarget *targets, unsigned count);
+void coupling_pcm(struct faad_decoder *dec, FrameScratch *scratch);
 #endif
-void imdct_window(struct faad_decoder *dec, uint8_t sequence, uint8_t shape,
+void imdct_window(struct faad_decoder *dec, FrameScratch *scratch, uint8_t sequence, uint8_t shape,
                   uint8_t previous_shape, float *overlap, float *spec, float *pcm);
 faad_status decode_dse(BitReader *bs);
 faad_status decode_ics(BitReader *bs, struct faad_decoder *dec, ICSInfo *ics, float *spec, bool common_window);

@@ -112,7 +112,6 @@ typedef struct {
     float spec[MAX_CHANNELS][FRAME_LEN_LONG];
     float overlap[MAX_CHANNELS][FRAME_LEN_LONG];
     float prev_spec[MAX_CHANNELS][FRAME_LEN_LONG];
-    FrameScratch scratch;
     float pcm[MAX_CHANNELS * FRAME_SAMPLES_MAX];
 } StateSnapshot;
 
@@ -123,7 +122,6 @@ static void snapshot_state(const faad_decoder *dec, StateSnapshot *snapshot)
     memcpy(snapshot->spec, dec->spec, sizeof(snapshot->spec));
     memcpy(snapshot->overlap, dec->overlap, sizeof(snapshot->overlap));
     memcpy(snapshot->prev_spec, dec->prev_spec, sizeof(snapshot->prev_spec));
-    memcpy(&snapshot->scratch, dec->scratch, sizeof(snapshot->scratch));
 #ifndef FAAD_DISABLE_SBR
     assert(!dec->sbr && !dec->sbr_el && !dec->sbr_scratch.y);
 #endif

@@ -339,7 +339,7 @@ static bool spectral_downmix_windows_match(struct faad_decoder *dec, uint32_t nu
  * path; the right-hand IMDCT overlap depends only on that frame's spectrum and
  * window, not on the older overlap that contributed to its emitted samples. */
 static void restore_channel_overlaps(struct faad_decoder *dec, uint32_t channels,
-                                     uint32_t prior_errors)
+                                     uint32_t prior_errors, FrameScratch *scratch)
 {
     memset(dec->overlap, 0, sizeof(float[MAX_CHANNELS][FRAME_LEN_LONG]));
     float fade = (prior_errors > 0 && prior_errors <= 5) ? powf(0.8f, (float)prior_errors)
@@ -350,7 +350,7 @@ static void restore_channel_overlaps(struct faad_decoder *dec, uint32_t channels
     for (uint32_t ch = 0; ch < channels; ch++) {
         for (int i = 0; i < FRAME_LEN_LONG; i++)
             prev_frame_spec[i] = dec->prev_spec[ch][i] * fade;
-        imdct_and_window(dec, ch, dec->prev_window_seq[ch], dec->prev_window_shape[ch],
+        imdct_and_window(dec, scratch, ch, dec->prev_window_seq[ch], dec->prev_window_shape[ch],
                          prev_frame_spec, discard_pcm);
     }
 }
@@ -359,7 +359,7 @@ static void restore_channel_overlaps(struct faad_decoder *dec, uint32_t channels
  * window state. The two output overlap slots then hold the downmixed history;
  * callers restore channel overlaps before a window mismatch or SBR frame. */
 static bool try_spectral_downmix(struct faad_decoder *dec, uint32_t num_chs,
-                                 uint32_t *out_num_chs, float *pcm, bool save_history)
+                                 uint32_t *out_num_chs, float *pcm, bool save_history, FrameScratch *scratch)
 {
     enum faad_downmix_mode mode = dec->config.downmix_mode;
     if ((mode != FAAD_DOWNMIX_MONO && mode != FAAD_DOWNMIX_STEREO)
@@ -393,11 +393,11 @@ static bool try_spectral_downmix(struct faad_decoder *dec, uint32_t num_chs,
     downmix_pcm(mode, src, num_chs, mask, FRAME_LEN_LONG, dst);
 
     uint8_t seq = dec->win_seq[nl], shape = dec->win_shape[nl];
-    imdct_and_window(dec, nl, seq, shape, dec->spec[nl], pcm);
+    imdct_and_window(dec, scratch, nl, seq, shape, dec->spec[nl], pcm);
     if (mode == FAAD_DOWNMIX_MONO) {
         *out_num_chs = 1;
     } else {
-        imdct_and_window(dec, nr, seq, shape, dec->spec[nr], pcm + FRAME_LEN_LONG);
+        imdct_and_window(dec, scratch, nr, seq, shape, dec->spec[nr], pcm + FRAME_LEN_LONG);
         *out_num_chs = 2;
     }
     for (uint32_t ch = 0; ch < num_chs; ch++) {
@@ -702,9 +702,6 @@ static void free_split_state(faad_decoder *dec)
 #ifndef FAAD_DISABLE_PS
     FREE_PART(ps);
 #endif
-#if defined(FAAD_DISABLE_SBR) || MAX_CHANNELS < 2
-    FREE_PART(scratch);
-#endif
     FREE_PART(pcm);
     FreeMemory(dec);
 #undef FREE_PART
@@ -770,12 +767,6 @@ FAADAPI faad_status faad_decoder_open(const faad_config *config,
     ALLOC_PART(overlap, sizeof(float[MAX_CHANNELS][FRAME_LEN_LONG]));
     ALLOC_PART(prev_spec, sizeof(float[MAX_CHANNELS][FRAME_LEN_LONG]));
     ALLOC_PART(pcm, sizeof(float[MAX_CHANNELS * FRAME_SAMPLES_MAX]));
-#if !defined(FAAD_DISABLE_SBR) && MAX_CHANNELS >= 2
-    /* Core PCM is packed into the first half until every IMDCT finishes. */
-    dec->scratch = (FrameScratch *)(dec->pcm + MAX_CHANNELS * FRAME_LEN_LONG);
-#else
-    ALLOC_PART(scratch, sizeof(FrameScratch));
-#endif
     faad_status st = init_decoder(dec, &resolved, asc_buf, asc_len, out);
     if (st != FAAD_OK) { free_split_state(dec); return st; }
 #ifndef FAAD_DISABLE_SBR
@@ -1051,6 +1042,15 @@ static faad_status decode_frame(faad_decoder *decoder,
         return FAAD_ERR_INVALID_ARGUMENT;
     if (!planar && out_cap_bytes < decoder->max_output_bytes) return FAAD_ERR_OUTPUT_TOO_SMALL;
     if (!in_bytes) return FAAD_ERR_NEED_MORE_DATA;
+    /* Parsing and IMDCT phases share temporary workspace. LC calls release
+     * it on return, before callers process borrowed PCM. SBR builds already
+     * have room in the upper PCM half until synthesis finishes. */
+#if defined(FAAD_DISABLE_SBR) || MAX_CHANNELS < 2
+    FrameScratch scratch_buffer;
+    FrameScratch *scratch = &scratch_buffer;
+#else
+    FrameScratch *scratch = (FrameScratch *)(decoder->pcm + MAX_CHANNELS * FRAME_LEN_LONG);
+#endif
     const uint32_t prior_channels = decoder->num_channels;
     const uint32_t prior_errors = decoder->consecutive_errors;
 
@@ -1169,7 +1169,7 @@ static faad_status decode_frame(faad_decoder *decoder,
 #ifdef FAAD_STATS
                 unsigned b0 = bits_get_consumed(&bs);
 #endif
-                ICSInfo *ics = &decoder->scratch->cpe.ics[0]; /* cleared by decode_sce */
+                ICSInfo *ics = &scratch->cpe.ics[0]; /* cleared by decode_sce */
                 if (decode_sce(&bs, decoder, ics, elem_ch) != FAAD_OK) {
                     decode_success = false; /* the rest of the payload is out of step */
                     break;
@@ -1203,7 +1203,7 @@ static faad_status decode_frame(faad_decoder *decoder,
                     bs, decoder->pns_seed, ID_CPE, (uint8_t)bits_show(&bs, 4), (uint8_t)elem_ch };
 #endif
                 last_elem_type = ID_CPE;
-                CPEInfo *cpe = &decoder->scratch->cpe;
+                CPEInfo *cpe = &scratch->cpe;
                 memset(cpe, 0, sizeof(*cpe));
 #ifdef FAAD_STATS
                 unsigned b0 = bits_get_consumed(&bs);
@@ -1337,7 +1337,7 @@ static faad_status decode_frame(faad_decoder *decoder,
     if (!saw_end || bs.overread) decode_success = false;
 #if MAX_CHANNELS >= 3
     if (decode_success && have_coupling
-        && coupling_spectrum(decoder, coupling_targets, coupling_target_count) != FAAD_OK)
+        && coupling_spectrum(decoder, scratch, coupling_targets, coupling_target_count) != FAAD_OK)
         decode_success = false;
     if (!decode_success)
         for (CouplingChannel *cc = decoder->coupling; cc; cc = cc->next) cc->present = false;
@@ -1423,17 +1423,17 @@ static faad_status decode_frame(faad_decoder *decoder,
             || decoder->spectral_downmix_channels != decoder->num_channels
             || decoder->spectral_downmix_layout != decoder->asc.num_channels
             || !spectral_downmix_windows_match(decoder, decoder->num_channels))) {
-        restore_channel_overlaps(decoder, prior_channels, prior_errors);
+        restore_channel_overlaps(decoder, prior_channels, prior_errors, scratch);
         decoder->spectral_downmix_active = false;
     }
     if (!sbr_frame && !have_coupling)
         spectral_downmixed = try_spectral_downmix(decoder, decoder->num_channels, &num_chs, pcm_final,
-                                                     decode_success && ch_idx > 0);
+                                                     decode_success && ch_idx > 0, scratch);
     if (!spectral_downmixed) {
         uint32_t lfe_channel = faad_downmix_lfe_channel(decoder, decoder->num_channels);
         for (uint32_t c = 0; c < decoder->num_channels; c++) {
             if (c != lfe_channel)
-                imdct_and_window(decoder, c, decoder->win_seq[c], decoder->win_shape[c], decoder->spec[c], pcm_final + c * FRAME_LEN_LONG);
+                imdct_and_window(decoder, scratch, c, decoder->win_seq[c], decoder->win_shape[c], decoder->spec[c], pcm_final + c * FRAME_LEN_LONG);
         }
     }
     if (!spectral_downmixed && decode_success && ch_idx > 0) {
@@ -1448,7 +1448,7 @@ static faad_status decode_frame(faad_decoder *decoder,
         }
     }
 #if MAX_CHANNELS >= 3
-    if (decoder->coupling) coupling_pcm(decoder);
+    if (decoder->coupling) coupling_pcm(decoder, scratch);
 #endif
     if (sbr_frame) {
         /* Move backwards after IMDCT scratch is dead, making room for each

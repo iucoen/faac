@@ -126,7 +126,7 @@ static void couple_spectrum(struct faad_decoder *dec, unsigned ch, unsigned poin
             couple_channel(cc, ch, dec->spec[ch], NULL);
 }
 
-faad_status coupling_spectrum(struct faad_decoder *dec, CouplingTarget *targets, unsigned count)
+faad_status coupling_spectrum(struct faad_decoder *dec, FrameScratch *scratch, CouplingTarget *targets, unsigned count)
 {
     for (CouplingChannel *cc = dec->coupling; cc; cc = cc->next) {
         if (!cc->present) continue;
@@ -149,7 +149,7 @@ faad_status coupling_spectrum(struct faad_decoder *dec, CouplingTarget *targets,
      * Restore the original PNS seeds and leave frame statistics unchanged. */
     for (unsigned t = 0; t < count; t++) {
         CouplingTarget *target = &targets[t];
-        CPEInfo *cpe = &dec->scratch->cpe;
+        CPEInfo *cpe = &scratch->cpe;
         memset(cpe, 0, sizeof(*cpe));
         BitReader bs = target->bits;
         unsigned ch = target->ch, nch = target->type == ID_CPE ? 2 : 1;
@@ -190,7 +190,7 @@ done:
     return result;
 }
 
-void coupling_pcm(struct faad_decoder *dec)
+void coupling_pcm(struct faad_decoder *dec, FrameScratch *scratch)
 {
     for (CouplingChannel *cc = dec->coupling; cc; cc = cc->next) {
         if (!cc->present || cc->point != 2) {
@@ -201,7 +201,7 @@ void coupling_pcm(struct faad_decoder *dec)
         /* Core synthesis and concealment history have consumed spec already;
          * SBR has not started, so one channel holds temporary coupling PCM. */
         float *pcm = dec->spec[0];
-        imdct_window(dec, cc->ics.window_sequence, cc->ics.window_shape,
+        imdct_window(dec, scratch, cc->ics.window_sequence, cc->ics.window_shape,
                      cc->prev_shape, cc->overlap, cc->spec, pcm);
         cc->prev_shape = cc->ics.window_shape;
         for (unsigned ch = 0; ch < dec->num_channels; ch++)

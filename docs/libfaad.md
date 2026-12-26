@@ -304,13 +304,19 @@ are not guarantees:
 | Build | Decoder state | Shared tables (.bss, once per process) | 16-bit PCM buffer |
 |---|---|---|---|
 | 2 channels, SBR+PS | 116 KB | 52.7 KB | 8 KB |
-| 2 channels, LC only (`-Ddecoder-sbr=false`) | 41 KB | 34.3 KB | 4 KB |
+| 2 channels, LC only (`-Ddecoder-sbr=false`) | 33 KB | 34.3 KB | 4 KB |
 | 8 channels, SBR+PS (default) | 336 KB | 52.7 KB | 32 KB |
 
 - Totals exclude shared tables, input and your PCM buffer.
 - Writable tables are initialized at first open and stay in static storage; their
   placement depends on the linker configuration.
-- Per-frame scratch is in the instance; measure stack on your target.
+- LC builds (`decoder-sbr=false`, or a one-channel build) use an 8192-byte
+  parsing/IMDCT workspace on the decode call's stack, in addition to ordinary
+  function frames. It is released before either decode API returns; borrowed
+  planar PCM and persistent history remain in the instance. Size the calling
+  thread's stack accordingly and measure its high-water mark on your target.
+- SBR builds with at least two channels retain the existing scratch alias in
+  PCM storage, so their scratch stack requirements are unchanged.
 - Independent handles may run concurrently; one handle belongs to one thread at a
   time. Stats builds use process-global diagnostics and need external
   serialization.

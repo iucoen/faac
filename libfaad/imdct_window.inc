@@ -16,11 +16,11 @@
 /* Body of imdct_window() for one frame length, included once per length with
  * IMDCT_FRAME_LEN a literal so the loops and tables fold without relying on
  * the compiler to clone a large function. */
-static void IMDCT_WINDOW_FN(struct faad_decoder *dec, uint8_t window_sequence, uint8_t window_shape,
+static void IMDCT_WINDOW_FN(FrameScratch *scratch, uint8_t window_sequence, uint8_t window_shape,
                   uint8_t prev_shape, float * restrict overlap,
                   float * restrict spec, float * restrict out_pcm)
 {
-    float * restrict work = dec->scratch->work;
+    float * restrict work = scratch->work;
     const int frame_len_long = IMDCT_FRAME_LEN;
     int short_len = (frame_len_long == 960) ? 120 : 128;
     int short_win_len = 2 * short_len;

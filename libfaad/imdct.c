@@ -113,10 +113,10 @@ static void imdct_emit_long(float * restrict out_pcm, float * restrict overlap, 
     for (int i = 1536; i < 2048; i++)  overlap[i - 1024] = -u[i - 1536] * scale * wr[2047 - i];
 }
 
-void imdct_and_window(struct faad_decoder *dec, uint32_t ch, uint8_t sequence, uint8_t shape,
+void imdct_and_window(struct faad_decoder *dec, FrameScratch *scratch, uint32_t ch, uint8_t sequence, uint8_t shape,
                       float * restrict spec, float * restrict pcm)
 {
-    imdct_window(dec, sequence, shape, dec->prev_window_shape[ch], dec->overlap[ch], spec, pcm);
+    imdct_window(dec, scratch, sequence, shape, dec->prev_window_shape[ch], dec->overlap[ch], spec, pcm);
     dec->prev_window_shape[ch] = shape;
     dec->prev_window_seq[ch] = sequence;
 }
@@ -135,15 +135,16 @@ void imdct_and_window(struct faad_decoder *dec, uint32_t ch, uint8_t sequence, u
 #undef IMDCT_WINDOW_FN
 #endif
 
-void imdct_window(struct faad_decoder *dec, uint8_t window_sequence, uint8_t window_shape,
+void imdct_window(struct faad_decoder *dec, FrameScratch *scratch, uint8_t window_sequence, uint8_t window_shape,
                   uint8_t prev_shape, float * restrict overlap,
                   float * restrict spec, float * restrict out_pcm)
 {
+    (void)dec; /* Only DAB builds inspect the configured frame length here. */
 #ifndef FAAD_DISABLE_DAB
     if (FRAME_IS_960(dec)) {
-        imdct_window_960(dec, window_sequence, window_shape, prev_shape, overlap, spec, out_pcm);
+        imdct_window_960(scratch, window_sequence, window_shape, prev_shape, overlap, spec, out_pcm);
         return;
     }
 #endif
-    imdct_window_1024(dec, window_sequence, window_shape, prev_shape, overlap, spec, out_pcm);
+    imdct_window_1024(scratch, window_sequence, window_shape, prev_shape, overlap, spec, out_pcm);
 }

@@ -49,6 +49,17 @@ static void invalid_arguments(faad_decoder *dec, const uint8_t *packet, uint32_t
     empty_frame(&frame);
 }
 
+/* Reuse deeper stack frames after each decode. Borrowed PCM must remain
+ * unchanged and later frames must retain overlap/concealment state. */
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noinline))
+#endif
+static void clobber_stack(void)
+{
+    volatile uint8_t bytes[16384];
+    for (size_t i = 0; i < sizeof(bytes); i++) bytes[i] = (uint8_t)i;
+}
+
 static void test_stream(const char *directory, unsigned rate, unsigned input_channels,
                         bool raw, bool mono, bool alternate, bool normalize)
 {
@@ -126,6 +137,7 @@ static void test_stream(const char *directory, unsigned rate, unsigned input_cha
                 output.frame.struct_size = sizeof(output);
             }
             assert(faad_decode_frame_planar(planar, data, size, &used, &output.frame, &flags) == FAAD_OK);
+            clobber_stack();
             const faad_planar_frame *frame = &output.frame;
             assert(frame->struct_size == sizeof(*frame));
             for (unsigned i = 0; i < sizeof(output.tail); i++) assert(output.tail[i] == 0xa5);

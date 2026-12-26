@@ -140,6 +140,11 @@ int main(void)
     assert(faad_config_init(&cfg, sizeof(cfg)) == FAAD_OK);
     faad_decoder *dec = NULL;
     assert(faad_decoder_open(&cfg, NULL, 0, &dec) == FAAD_OK);
+#if defined(FAAD_DISABLE_SBR) || MAX_CHANNELS < 2
+    assert(calls == 5); /* handle, spec, overlap, prev_spec and PCM */
+    assert(total == sizeof(*dec) + sizeof(float[MAX_CHANNELS][FRAME_LEN_LONG]) * 3
+                    + sizeof(float[MAX_CHANNELS * FRAME_SAMPLES_MAX]));
+#endif
     size_t plain_total = total;
     assert(faad_decoder_close(&dec) == FAAD_OK && !live);
     calls = live = total = largest = 0;
